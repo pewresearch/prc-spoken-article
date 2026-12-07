@@ -10,7 +10,7 @@ Editors generate spoken versions of articles from the block editor sidebar. The 
 
 ### Dependencies
 
-- **Upstream**: `prc-schema-seo` (AudioObject schema), `prc-markdown-for-agents` (text extraction, optional), `wordpress/ai-client` (summarization, optional)
+- **Upstream**: `prc-schema-seo` (AudioObject schema), Content for Agents (text extraction, optional), `wordpress/ai-client` (summarization, optional)
 - **External**: [ElevenLabs](https://elevenlabs.io) TTS API
 
 ## Local Development
@@ -84,7 +84,7 @@ src/
 
 ### Data Flow
 
-1. **Text extraction** — `Rest_API::get_text_for_tts()` converts post content to plain text. Prefers `prc-markdown-for-agents` Markdown_Converter; falls back to `the_content` + tag stripping.
+1. **Text extraction** — `Rest_API::get_text_for_tts()` converts post content to plain text. Prefers the Content for Agents `Markdown_Converter`; falls back to `the_content` + tag stripping.
 2. **Summarization** — If the WordPress AI Client is available, the text is condensed into a ~600-word "Listener's Digest" optimized for spoken delivery.
 3. **TTS** — Editor JS calls `POST /elevenlabs/tts` (server holds the ElevenLabs API key), receives `audio/mpeg`, then uploads to the WP media library via `wp/v2/media`. The API key is never localized to the browser.
 4. **Storage** — Audio metadata is saved to `spoken_article` post meta (`{ attachment_id, audio_url, duration }`).

@@ -699,17 +699,18 @@ class Rest_API {
 	/**
 	 * Get plain text for TTS from post, using markdown converter when available.
 	 *
-	 * Primary path: prc-markdown-for-agents Markdown_Converter (produces lean prose).
-	 * Fallback: the_content + extract_text_from_html when plugin unavailable.
+	 * Primary path: Content for Agents Markdown_Converter (produces lean prose).
+	 * Fallback: the_content + extract_text_from_html when the converter is unavailable
+	 * or returns an error.
 	 *
 	 * @param \WP_Post $post The post object.
 	 * @return string Plain text suitable for ElevenLabs TTS.
 	 */
 	private function get_text_for_tts( \WP_Post $post ): string {
-		if ( class_exists( \PRC\Platform\Markdown_For_Agents\Markdown_Converter::class ) ) {
-			$converter = new \PRC\Platform\Markdown_For_Agents\Markdown_Converter();
+		if ( class_exists( \Content_For_Agents\Markdown_Converter::class ) ) {
+			$converter = new \Content_For_Agents\Markdown_Converter();
 			$markdown  = $converter->post_to_markdown( $post );
-			if ( '' !== trim( $markdown ) ) {
+			if ( is_string( $markdown ) && '' !== trim( $markdown ) ) {
 				return $this->strip_markdown_for_tts( $markdown );
 			}
 		}
