@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 namespace PRC\Platform\Spoken_Article;
 
+use PRC\Primitives\REST_Privacy\Private_Posts_Controller;
+
 /**
  * Registers the private `spoken-article` CPT and provides helpers to
  * look up or create spoken-article posts linked to a parent content post.
@@ -220,7 +222,7 @@ class Content_Type {
 		register_post_type(
 			self::POST_TYPE,
 			array(
-				'labels'              => array(
+				'labels'                => array(
 					'name'               => __( 'Spoken Articles', 'prc-spoken-article' ),
 					'singular_name'      => __( 'Spoken Article', 'prc-spoken-article' ),
 					'add_new'            => __( 'Add New', 'prc-spoken-article' ),
@@ -232,18 +234,19 @@ class Content_Type {
 					'not_found'          => __( 'No spoken articles found.', 'prc-spoken-article' ),
 					'not_found_in_trash' => __( 'No spoken articles found in trash.', 'prc-spoken-article' ),
 				),
-				'public'              => false,
-				'show_ui'             => true,
-				'show_in_menu'        => true,
-				'show_in_rest'        => true,
-				'menu_icon'           => 'dashicons-microphone',
-				'supports'            => array( 'title', 'editor', 'revisions', 'custom-fields' ),
-				'has_archive'         => false,
-				'publicly_queryable'  => false,
-				'exclude_from_search' => true,
-				'rewrite'             => false,
-				'capability_type'     => 'post',
-				'map_meta_cap'        => true,
+				'public'                => false,
+				'show_ui'               => true,
+				'show_in_menu'          => true,
+				'show_in_rest'          => true,
+				'rest_controller_class' => Private_Posts_Controller::class,
+				'menu_icon'             => 'dashicons-microphone',
+				'supports'              => array( 'title', 'editor', 'revisions', 'custom-fields' ),
+				'has_archive'           => false,
+				'publicly_queryable'    => false,
+				'exclude_from_search'   => true,
+				'rewrite'               => false,
+				'capability_type'       => 'post',
+				'map_meta_cap'          => true,
 			)
 		);
 		add_post_type_support( self::POST_TYPE, 'editor', array( 'notes' => true ) );
