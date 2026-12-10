@@ -1,15 +1,19 @@
 <?php
-declare(strict_types=1);
 /**
  * Interstitial Ads management.
  *
  * @package PRC\Platform\Spoken_Article
  */
 
+declare(strict_types=1);
+
 namespace PRC\Platform\Spoken_Article;
 
 use PRC\Platform\Settings_Page_Boot;
 
+/**
+ * Manages interstitial audio ads and per-article overrides.
+ */
 class Interstitial_Ads {
 
 	const ADS_OPTION_KEY   = 'spoken_article_interstitial_ads';
@@ -17,12 +21,20 @@ class Interstitial_Ads {
 	const DEFAULT_LABEL    = 'A message from Pew Research Center';
 	const ADMIN_PAGE_SLUG  = 'spoken-article-interstitials';
 
+	/**
+	 * Constructor.
+	 *
+	 * @param Loader $loader The loader instance.
+	 */
 	public function __construct( Loader $loader ) {
 		$loader->add_action( 'rest_api_init', $this, 'register_routes' );
 		$loader->add_action( 'admin_menu', $this, 'register_admin_page' );
 		$loader->add_action( 'admin_enqueue_scripts', $this, 'enqueue_admin_assets' );
 	}
 
+	/**
+	 * Register REST routes.
+	 */
 	public function register_routes(): void {
 		register_rest_route(
 			Rest_API::NAMESPACE,
@@ -63,6 +75,9 @@ class Interstitial_Ads {
 		);
 	}
 
+	/**
+	 * Get the saved interstitial ads.
+	 */
 	public function get_ads(): \WP_REST_Response {
 		$ads   = get_option( self::ADS_OPTION_KEY, array() );
 		$label = get_option( self::LABEL_OPTION_KEY, self::DEFAULT_LABEL );
@@ -78,6 +93,12 @@ class Interstitial_Ads {
 		);
 	}
 
+	/**
+	 * Save the interstitial ads.
+	 *
+	 * @param \WP_REST_Request $request Request object.
+	 * @return \WP_REST_Response
+	 */
 	public function save_ads( \WP_REST_Request $request ): \WP_REST_Response {
 		$body = $request->get_json_params();
 		$ads  = $body['ads'] ?? array();
@@ -120,6 +141,12 @@ class Interstitial_Ads {
 		);
 	}
 
+	/**
+	 * REST callback for the interstitial that applies to a post.
+	 *
+	 * @param \WP_REST_Request $request Request object.
+	 * @return \WP_REST_Response
+	 */
 	public function get_interstitial_for_post_endpoint( \WP_REST_Request $request ): \WP_REST_Response {
 		$post_id = (int) $request->get_param( 'post_id' );
 		$result  = self::get_interstitial_for_post( $post_id );
@@ -140,7 +167,7 @@ class Interstitial_Ads {
 	 * @return array{audioUrl: string, duration: string}|null
 	 */
 	public static function get_interstitial_for_post( int $post_id ): ?array {
-		$spoken_article = Content_Type::get_spoken_article_for_post( $post_id );
+		$spoken_article = Content_Type::get_viewable_spoken_article_for_post( $post_id );
 		if ( $spoken_article ) {
 			$enabled = (bool) get_post_meta( $spoken_article->ID, Post_Meta::INTERSTITIAL_ENABLED_META_KEY, true );
 			if ( $enabled ) {
@@ -162,6 +189,9 @@ class Interstitial_Ads {
 		return self::select_weighted_random( $active_ads );
 	}
 
+	/**
+	 * Get active global interstitial ads.
+	 */
 	public static function get_active_global_ads(): array {
 		$ads = get_option( self::ADS_OPTION_KEY, array() );
 		return array_values(
@@ -209,6 +239,9 @@ class Interstitial_Ads {
 		);
 	}
 
+	/**
+	 * Register the interstitials admin page.
+	 */
 	public function register_admin_page(): void {
 		add_submenu_page(
 			'edit.php?post_type=spoken-article',
@@ -220,10 +253,18 @@ class Interstitial_Ads {
 		);
 	}
 
+	/**
+	 * Render the interstitials admin page.
+	 */
 	public function render_admin_page(): void {
 		Settings_Page_Boot::render( 'prc-spoken-article-interstitial-admin' );
 	}
 
+	/**
+	 * Enqueue admin page assets.
+	 *
+	 * @param string $hook_suffix Current admin page hook suffix.
+	 */
 	public function enqueue_admin_assets( string $hook_suffix ): void {
 		if ( Content_Type::POST_TYPE . '_page_' . self::ADMIN_PAGE_SLUG !== $hook_suffix ) {
 			return;

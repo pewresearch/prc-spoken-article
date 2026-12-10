@@ -67,11 +67,6 @@ class Player_Trigger_Block {
 	 * @return string Rendered block HTML.
 	 */
 	public function render_block_callback( $attributes, $content, $block ) {
-		// @TODO: Right now this is in BETA mode, so we only want to show the block to logged in users.
-		if ( ! is_user_logged_in() ) {
-			return '';
-		}
-
 		if ( is_admin() ) {
 			return '';
 		}

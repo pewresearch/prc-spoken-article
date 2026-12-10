@@ -82,6 +82,17 @@ class Content_Type {
 		}
 
 		wp_cache_delete( self::get_lookup_cache_key( $parent_post_id ), self::CACHE_GROUP );
+		wp_cache_delete( self::get_public_lookup_cache_key( $parent_post_id ), self::CACHE_GROUP );
+	}
+
+	/**
+	 * Cache key for a parent post's public (published-only) spoken-article lookup.
+	 *
+	 * @param int $parent_post_id Parent post ID.
+	 * @return string
+	 */
+	public static function get_public_lookup_cache_key( int $parent_post_id ): string {
+		return 'spoken_article_public_lookup_' . $parent_post_id;
 	}
 
 	/**
@@ -255,15 +266,16 @@ class Content_Type {
 	/**
 	 * Query spoken-article ID and audio payload for a parent post.
 	 *
-	 * @param int $parent_post_id Parent post ID.
+	 * @param int  $parent_post_id Parent post ID.
+	 * @param bool $published_only Only consider published spoken-articles.
 	 * @return array{spoken_article_id: int|null, audio: array|null}
 	 */
-	private static function query_spoken_article_lookup( int $parent_post_id ): array {
+	private static function query_spoken_article_lookup( int $parent_post_id, bool $published_only = false ): array {
 		$posts = get_posts(
 			array(
 				'post_type'      => self::POST_TYPE,
 				'post_parent'    => $parent_post_id,
-				'post_status'    => array( 'publish', 'draft', 'pending', 'private' ),
+				'post_status'    => $published_only ? 'publish' : array( 'publish', 'draft', 'pending', 'private' ),
 				'posts_per_page' => 1,
 				'orderby'        => 'date',
 				'order'          => 'DESC',
@@ -337,13 +349,68 @@ class Content_Type {
 	}
 
 	/**
+	 * Get the spoken-article lookup that the current visitor may see.
+	 *
+	 * Logged-in users get the inclusive lookup (draft, pending, private).
+	 * Anonymous visitors only get a published spoken-article whose parent is published
+	 * and not password protected, matching Podcast_Feed's public release gate.
+	 * The public `preview` query var does not lift this gate.
+	 *
+	 * @param int $parent_post_id The parent post ID.
+	 * @return array{spoken_article_id: int|null, audio: array|null}
+	 */
+	public static function get_viewable_spoken_article_lookup( int $parent_post_id ): array {
+		if ( is_user_logged_in() ) {
+			return self::get_spoken_article_lookup( $parent_post_id );
+		}
+
+		$empty  = array(
+			'spoken_article_id' => null,
+			'audio'             => null,
+		);
+		$parent = $parent_post_id > 0 ? get_post( $parent_post_id ) : null;
+		if ( ! $parent instanceof \WP_Post || 'publish' !== $parent->post_status || post_password_required( $parent ) ) {
+			return $empty;
+		}
+
+		$cache_key = self::get_public_lookup_cache_key( $parent_post_id );
+		$cached    = wp_cache_get( $cache_key, self::CACHE_GROUP );
+		if ( false !== $cached && is_array( $cached ) ) {
+			return $cached;
+		}
+
+		$lookup = self::query_spoken_article_lookup( $parent_post_id, true );
+		wp_cache_set( $cache_key, $lookup, self::CACHE_GROUP, self::CACHE_TTL );
+
+		return $lookup;
+	}
+
+	/**
+	 * Get the spoken-article post the current visitor may see for a parent post.
+	 *
+	 * @param int $parent_post_id The parent post ID.
+	 * @return \WP_Post|null
+	 */
+	public static function get_viewable_spoken_article_for_post( int $parent_post_id ): ?\WP_Post {
+		$lookup = self::get_viewable_spoken_article_lookup( $parent_post_id );
+		if ( empty( $lookup['spoken_article_id'] ) ) {
+			return null;
+		}
+
+		$post = get_post( (int) $lookup['spoken_article_id'] );
+		return $post instanceof \WP_Post ? $post : null;
+	}
+
+	/**
 	 * Get audio data from the spoken-article CPT for a parent post.
+	 *
+	 * Only returns audio the current visitor may see. See get_viewable_spoken_article_lookup().
 	 *
 	 * @param int $parent_post_id The parent post ID.
 	 * @return array{attachment_id: int, audio_url: string, duration: string}|null Audio data or null.
 	 */
 	public static function get_audio_for_post( int $parent_post_id ): ?array {
-		$lookup = self::get_spoken_article_lookup( $parent_post_id );
+		$lookup = self::get_viewable_spoken_article_lookup( $parent_post_id );
 		$audio  = $lookup['audio'] ?? null;
 
 		return is_array( $audio ) ? $audio : null;
