@@ -157,6 +157,16 @@
 			}
 		}
 
+		&__play-btn.is-ready {
+			box-shadow: 0 0 0 2px #fff;
+		}
+
+		&__ready-hint {
+			margin: 8px 0 0;
+			font-size: 13px;
+			text-align: center;
+		}
+
 		// Expanded panel
 		&__expanded {
 			padding-top: 12px;
@@ -321,7 +331,9 @@
 			cursor: pointer;
 			text-transform: uppercase;
 			letter-spacing: 0.5px;
-			transition: color 0.15s, border-color 0.15s;
+			transition:
+				color 0.15s,
+				border-color 0.15s;
 			border-bottom: 2px solid transparent;
 
 			&:hover {
@@ -428,7 +440,9 @@
 			cursor: pointer;
 			padding: 4px;
 			border-radius: 50%;
-			transition: background 0.15s, color 0.15s;
+			transition:
+				background 0.15s,
+				color 0.15s;
 
 			svg {
 				fill: currentColor;

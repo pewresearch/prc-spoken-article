@@ -17,12 +17,19 @@ import {
 	loadQueue,
 } from './session-storage';
 import { getUserHeaders, isUserLoggedIn } from './user-auth';
+import { consumeHotLinkParam, findPermalinkArticleAudio } from './hot-link';
 import {
 	registerMediaSessionHandlers,
 	updateMediaSessionMetadata,
 	updateMediaSessionPosition,
 } from './media-session';
-import { setBlockRoot, getAudio, getDialog, loadAndPlay } from './audio-engine';
+import {
+	setBlockRoot,
+	getAudio,
+	getDialog,
+	loadAndPlay,
+	cancelPendingPlay,
+} from './audio-engine';
 
 const restBase = window.prcPlatform.siteUrl;
 let restored = false;
@@ -35,6 +42,89 @@ let pendingInterstitialAudioUrl = '';
 // queueEnabled comes from server state; a page without it keeps the queue on.
 function isQueueEnabled() {
 	return state.queueEnabled !== false;
+}
+
+function toPendingAudio(source) {
+	return {
+		audioUrl: source.audioUrl,
+		postTitle: source.postTitle,
+		postUrl: source.postUrl,
+		postId: source.postId,
+		duration: source.duration,
+		playCountEndpoint: source.playCountEndpoint,
+		interstitialAudioUrl: source.interstitialAudioUrl || '',
+		interstitialDuration: source.interstitialDuration || '',
+	};
+}
+
+/**
+ * Runs once per loaded track: gtag event, play count POST, and history entry.
+ *
+ * @param {Object} ctx Player block context.
+ */
+function trackPlay(ctx) {
+	if (ctx.hasTrackedPlay) {
+		return;
+	}
+	ctx.hasTrackedPlay = true;
+
+	if (typeof gtag === 'function') {
+		gtag('event', 'spoken_article_play', {
+			post_id: ctx.postId,
+			article_title: ctx.postTitle,
+			duration: ctx.duration,
+		});
+	}
+
+	if (ctx.playCountEndpoint) {
+		fetch(ctx.playCountEndpoint, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+		}).catch(() => {});
+	}
+
+	logPlayToHistory(ctx);
+}
+
+function logPlayToHistory(ctx) {
+	if (!ctx.postId) {
+		return;
+	}
+
+	const postId = String(ctx.postId);
+	const now = Math.floor(Date.now() / 1000);
+
+	state.userLibrary = {
+		...state.userLibrary,
+		history: {
+			...state.userLibrary.history,
+			[postId]: {
+				postTitle: ctx.postTitle,
+				audioUrl: ctx.audioUrl,
+				postUrl: ctx.postUrl,
+				duration: ctx.duration,
+				lastPlayedAt: now,
+				playProgress: ctx.currentTime || 0,
+			},
+		},
+	};
+
+	const payload = {
+		postId: ctx.postId,
+		postTitle: ctx.postTitle,
+		audioUrl: ctx.audioUrl,
+		postUrl: ctx.postUrl,
+		duration: ctx.duration,
+		playProgress: ctx.currentTime || 0,
+	};
+
+	const headers = getUserHeaders();
+	if (!headers) {
+		pendingHistoryEntry = payload;
+		return;
+	}
+
+	actions._postHistory(payload, headers);
 }
 
 const { state, actions } = store('prc-spoken-article/player', {
@@ -129,17 +219,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 	},
 	actions: {
 		requestPlay() {
-			const ctx = getContext();
-			state.pendingAudio = {
-				audioUrl: ctx.audioUrl,
-				postTitle: ctx.postTitle,
-				postUrl: ctx.postUrl,
-				postId: ctx.postId,
-				duration: ctx.duration,
-				playCountEndpoint: ctx.playCountEndpoint,
-				interstitialAudioUrl: ctx.interstitialAudioUrl || '',
-				interstitialDuration: ctx.interstitialDuration || '',
-			};
+			state.pendingAudio = toPendingAudio(getContext());
 		},
 
 		onTriggerKeydown(event) {
@@ -151,6 +231,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 		},
 
 		closePlayer() {
+			cancelPendingPlay();
 			const context = getContext();
 			const audio = getAudio();
 			const dialog = getDialog();
@@ -164,15 +245,18 @@ const { state, actions } = store('prc-spoken-article/player', {
 			context.isPlaying = false;
 			context.isPlayerOpen = false;
 			context.isExpanded = false;
+			context.isReadyToPlay = false;
 			state.isLibraryOpen = false;
 			clearState();
 		},
 
 		onDialogClose() {
+			cancelPendingPlay();
 			const context = getContext();
 			context.isPlayerOpen = false;
 			context.isPlaying = false;
 			context.isExpanded = false;
+			context.isReadyToPlay = false;
 			state.isLibraryOpen = false;
 			clearState();
 		},
@@ -189,6 +273,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 				return;
 			}
 
+			cancelPendingPlay();
 			const context = getContext();
 			const dialog = getDialog();
 
@@ -203,29 +288,10 @@ const { state, actions } = store('prc-spoken-article/player', {
 			} else {
 				audio.play();
 				context.isPlaying = true;
+				context.isReadyToPlay = false;
 
 				updateMediaSessionMetadata(context);
-
-				if (!context.hasTrackedPlay) {
-					context.hasTrackedPlay = true;
-
-					if (typeof gtag === 'function') {
-						gtag('event', 'spoken_article_play', {
-							post_id: context.postId,
-							article_title: context.postTitle,
-							duration: context.duration,
-						});
-					}
-
-					if (context.playCountEndpoint) {
-						fetch(context.playCountEndpoint, {
-							method: 'POST',
-							headers: { 'Content-Type': 'application/json' },
-						}).catch(() => {});
-					}
-
-					actions.logToHistory();
-				}
+				trackPlay(context);
 			}
 
 			saveState(context);
@@ -478,48 +544,6 @@ const { state, actions } = store('prc-spoken-article/player', {
 			};
 		},
 
-		logToHistory() {
-			const ctx = getContext();
-			if (!ctx.postId) {
-				return;
-			}
-
-			const postId = String(ctx.postId);
-			const now = Math.floor(Date.now() / 1000);
-
-			state.userLibrary = {
-				...state.userLibrary,
-				history: {
-					...state.userLibrary.history,
-					[postId]: {
-						postTitle: ctx.postTitle,
-						audioUrl: ctx.audioUrl,
-						postUrl: ctx.postUrl,
-						duration: ctx.duration,
-						lastPlayedAt: now,
-						playProgress: ctx.currentTime || 0,
-					},
-				},
-			};
-
-			const payload = {
-				postId: ctx.postId,
-				postTitle: ctx.postTitle,
-				audioUrl: ctx.audioUrl,
-				postUrl: ctx.postUrl,
-				duration: ctx.duration,
-				playProgress: ctx.currentTime || 0,
-			};
-
-			const headers = getUserHeaders();
-			if (!headers) {
-				pendingHistoryEntry = payload;
-				return;
-			}
-
-			actions._postHistory(payload, headers);
-		},
-
 		_postHistory(payload, headers) {
 			pendingHistoryEntry = null;
 			fetch(
@@ -608,6 +632,14 @@ const { state, actions } = store('prc-spoken-article/player', {
 				state.libraryTab = 'saved';
 			}
 
+			if (consumeHotLinkParam()) {
+				const article = findPermalinkArticleAudio();
+				if (article) {
+					state.pendingAudio = toPendingAudio(article);
+					return;
+				}
+			}
+
 			const saved = getSavedState();
 			if (!saved || !saved.audioUrl) {
 				return;
@@ -675,12 +707,20 @@ const { state, actions } = store('prc-spoken-article/player', {
 			ctx.playCountEndpoint = pending.playCountEndpoint;
 			ctx.hasTrackedPlay = false;
 			ctx.hasAudio = true;
+			ctx.isReadyToPlay = false;
 
 			pendingInterstitialAudioUrl = pending.interstitialAudioUrl || '';
 
 			state.pendingAudio = null;
 
-			loadAndPlay(ctx, pending.audioUrl);
+			loadAndPlay(ctx, pending.audioUrl, 0, true, {
+				onPlay: () => trackPlay(ctx),
+				onBlocked: () => {
+					ctx.isReadyToPlay = true;
+					ctx.isExpanded = true;
+					saveState(ctx);
+				},
+			});
 		},
 	},
 });

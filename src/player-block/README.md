@@ -26,6 +26,7 @@ The player uses the `prc-spoken-article/player` Interactivity API store. Feature
 - Expand/collapse for compact or full layout
 - Media Session API integration (lock screen / notification controls)
 - Session persistence via `sessionStorage` — resumes position and rate across page navigations (24h expiry)
+- Hot link: an article permalink opened with `?playSpokenArticle=true` opens the player and starts that article's audio (`hot-link.js`). The player reads the audio from the page's trigger block, matched by permalink, then removes the param with `history.replaceState`. If the browser rejects `play()`, the player opens expanded with the audio loaded and a "Ready to play" message, and one tap on play starts it. The link needs the trigger and player to render, so it follows the same beta login gate. The post sidebar shows a copyable hot link.
 - Play count tracking (POST to `/prc-spoken-article/v1/play-count/{post_id}` + `gtag` event when available)
 
 ## Server Rendering

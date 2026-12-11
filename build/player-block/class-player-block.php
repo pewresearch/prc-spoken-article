@@ -95,6 +95,7 @@ class Player_Block {
 						'isPlaying'             => false,
 						'isPlayerOpen'          => false,
 						'isExpanded'            => false,
+						'isReadyToPlay'         => false,
 						'currentTime'           => 0,
 						'totalDuration'         => 0,
 						'playbackRate'          => 1,
@@ -136,6 +137,7 @@ class Player_Block {
 							<div class="spoken-article-player__controls-mini">
 							<button
 								class="spoken-article-player__play-btn"
+								data-wp-class--is-ready="context.isReadyToPlay"
 								data-wp-on--click="actions.togglePlay"
 								aria-label="<?php esc_attr_e( 'Play or pause', 'prc-spoken-article' ); ?>"
 							>
@@ -191,6 +193,10 @@ class Player_Block {
 						</div>
 					</div>
 
+					<p class="spoken-article-player__ready-hint" role="status" data-wp-bind--hidden="!context.isReadyToPlay">
+						<?php esc_html_e( 'Ready to play. Tap play to listen.', 'prc-spoken-article' ); ?>
+					</p>
+
 					<div class="spoken-article-player__expanded" data-wp-bind--hidden="!context.isExpanded">
 						<div class="spoken-article-player__progress">
 							<input
@@ -222,6 +228,7 @@ class Player_Block {
 							</button>
 							<button
 								class="spoken-article-player__play-btn spoken-article-player__play-btn--large"
+								data-wp-class--is-ready="context.isReadyToPlay"
 								data-wp-on--click="actions.togglePlay"
 								aria-label="<?php esc_attr_e( 'Play or pause', 'prc-spoken-article' ); ?>"
 							>

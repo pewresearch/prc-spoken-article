@@ -18,6 +18,7 @@ import {
 /**
  * Internal Dependencies
  */
+import HotLinkField from './hot-link-field';
 import { useSpokenArticleData } from './use-spoken-article-data';
 
 export default function ParentSidebarPanel() {
@@ -75,6 +76,7 @@ export default function ParentSidebarPanel() {
 			>
 				<AudioStatusContent
 					hasAudio={hasAudio}
+					playerEnabled={playerEnabled}
 					spokenArticleData={spokenArticleData}
 				/>
 			</PanelBody>
@@ -97,11 +99,11 @@ export default function ParentSidebarPanel() {
 								? __(
 										'The spoken article player button will appear on this post.',
 										'prc-spoken-article'
-								  )
+									)
 								: __(
 										'The spoken article player button is hidden on this post.',
 										'prc-spoken-article'
-								  )
+									)
 						}
 					/>
 				</PanelRow>
@@ -135,13 +137,14 @@ export default function ParentSidebarPanel() {
 									: __(
 											'Delete Spoken Article',
 											'prc-spoken-article'
-									  )}
+										)}
 							</Button>
 						</PanelRow>
 					</>
 				) : (
 					<PanelRow>
 						<Button
+							__next40pxDefaultSize
 							variant="primary"
 							onClick={create}
 							isBusy={isCreating}
@@ -151,11 +154,11 @@ export default function ParentSidebarPanel() {
 								? __(
 										'Generating transcript…',
 										'prc-spoken-article'
-								  )
+									)
 								: __(
 										'Create Spoken Article',
 										'prc-spoken-article'
-								  )}
+									)}
 						</Button>
 					</PanelRow>
 				)}
@@ -166,9 +169,11 @@ export default function ParentSidebarPanel() {
 
 function AudioStatusContent({
 	hasAudio,
+	playerEnabled,
 	spokenArticleData,
 }: {
 	hasAudio: boolean;
+	playerEnabled: boolean;
 	spokenArticleData: ReturnType<typeof useSpokenArticleData>['data'];
 }) {
 	if (hasAudio) {
@@ -189,6 +194,11 @@ function AudioStatusContent({
 						/>
 					</div>
 				</PanelRow>
+				{playerEnabled && (
+					<PanelRow>
+						<HotLinkField />
+					</PanelRow>
+				)}
 				{typeof spokenArticleData?.playCount === 'number' && (
 					<PanelRow>
 						<span>{__('Total plays:', 'prc-spoken-article')}</span>

@@ -2,9 +2,19 @@ import { saveState, clearState } from './session-storage';
 import { updateMediaSessionMetadata } from './media-session';
 
 let blockRoot = null;
+let playRequestId = 0;
+let loadId = 0;
 
 export function setBlockRoot(el) {
 	blockRoot = el;
+}
+
+/**
+ * Drops the outcome of any play() call still in flight, so a late result
+ * cannot overwrite what the user did since.
+ */
+export function cancelPendingPlay() {
+	playRequestId += 1;
 }
 
 export function getAudio() {
@@ -18,18 +28,49 @@ export function getDialog() {
 /**
  * Loads audio into the player and starts playback.
  * Shared by both onPendingAudio (trigger click) and onInit (session restore).
+ *
+ * `onPlay` runs once play() resolves. `onBlocked` runs when the browser
+ * rejects play() with NotAllowedError, for example autoplay without a user
+ * gesture. The audio stays loaded and the dialog stays open in both cases.
+ * A newer loadAndPlay() call or cancelPendingPlay() silences both callbacks.
+ * Before the audio is ready, cancelPendingPlay() stops the dialog opening and
+ * play() but still applies duration, resume position, and playback rate. A
+ * newer loadAndPlay() call drops the older load completely.
+ *
+ * @param {Object}   ctx                 Player block context.
+ * @param {string}   audioUrl            Audio file URL.
+ * @param {number}   savedTime           Position to resume from, in seconds.
+ * @param {boolean}  shouldPlay          Whether to call play() once the audio is ready.
+ * @param {Object}   callbacks           Optional callbacks.
+ * @param {Function} callbacks.onPlay    Runs after play() resolves.
+ * @param {Function} callbacks.onBlocked Runs after play() is rejected.
  */
-export function loadAndPlay(ctx, audioUrl, savedTime = 0, shouldPlay = true) {
+export function loadAndPlay(
+	ctx,
+	audioUrl,
+	savedTime = 0,
+	shouldPlay = true,
+	{ onPlay, onBlocked } = {}
+) {
 	const audio = getAudio();
-	const dialog = getDialog();
 
 	if (!audio) {
 		return;
 	}
 
+	const dialog = getDialog();
+	playRequestId += 1;
+	const requestId = playRequestId;
+	loadId += 1;
+	const thisLoadId = loadId;
+
 	const onReady = () => {
 		audio.removeEventListener('loadedmetadata', onReady);
 		audio.removeEventListener('error', onError);
+
+		if (thisLoadId !== loadId) {
+			return;
+		}
 
 		if (isFinite(audio.duration)) {
 			ctx.totalDuration = audio.duration;
@@ -42,6 +83,10 @@ export function loadAndPlay(ctx, audioUrl, savedTime = 0, shouldPlay = true) {
 
 		audio.playbackRate = ctx.playbackRate;
 
+		if (requestId !== playRequestId) {
+			return;
+		}
+
 		if (dialog && !dialog.open) {
 			dialog.show();
 		}
@@ -52,11 +97,21 @@ export function loadAndPlay(ctx, audioUrl, savedTime = 0, shouldPlay = true) {
 		if (shouldPlay) {
 			audio.play().then(
 				() => {
+					if (requestId !== playRequestId) {
+						return;
+					}
 					ctx.isPlaying = true;
+					onPlay?.();
 					saveState(ctx);
 				},
-				() => {
+				(error) => {
+					if (requestId !== playRequestId) {
+						return;
+					}
 					ctx.isPlaying = false;
+					if (error?.name === 'NotAllowedError') {
+						onBlocked?.();
+					}
 				}
 			);
 		}
