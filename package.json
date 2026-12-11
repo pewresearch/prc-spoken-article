@@ -20,7 +20,7 @@
 		"@wordpress/scripts": "^31.6.0"
 	},
 	"dependencies": {
-		"@wordpress/dataviews": "18.1.0",
+		"@wordpress/dataviews": "22.1.0",
 		"@wordpress/icons": "^11.8.0"
 	}
 }
