@@ -30,18 +30,30 @@ import {
 	loadAndPlay,
 	cancelPendingPlay,
 } from './audio-engine';
+import { createHistorySync, historyFromBody } from './history-queue';
 
 const restBase = window.prcPlatform.siteUrl;
+const historyUrl = `${restBase}/wp-json/prc-api/v3/user-accounts/listening-history`;
 let restored = false;
 let libraryFetched = false;
 let lastSaveTime = 0;
-let pendingHistoryEntry = null;
 let savedArticleTitle = '';
 let pendingInterstitialAudioUrl = '';
 
 // queueEnabled comes from server state; a page without it keeps the queue on.
 function isQueueEnabled() {
 	return state.queueEnabled !== false;
+}
+
+// keepalive lets a POST finish after page hide; sendBeacon cannot send the auth headers.
+const listeningHistory = createHistorySync({
+	url: historyUrl,
+	getHeaders: getUserHeaders,
+	send: (input, init) => fetch(input, init),
+});
+
+function flushHistory() {
+	listeningHistory.flush();
 }
 
 function toPendingAudio(source) {
@@ -109,22 +121,15 @@ function logPlayToHistory(ctx) {
 		},
 	};
 
-	const payload = {
+	listeningHistory.add({
 		postId: ctx.postId,
 		postTitle: ctx.postTitle,
 		audioUrl: ctx.audioUrl,
 		postUrl: ctx.postUrl,
 		duration: ctx.duration,
 		playProgress: ctx.currentTime || 0,
-	};
-
-	const headers = getUserHeaders();
-	if (!headers) {
-		pendingHistoryEntry = payload;
-		return;
-	}
-
-	actions._postHistory(payload, headers);
+		playedAt: now,
+	});
 }
 
 const { state, actions } = store('prc-spoken-article/player', {
@@ -544,36 +549,25 @@ const { state, actions } = store('prc-spoken-article/player', {
 			};
 		},
 
-		_postHistory(payload, headers) {
-			pendingHistoryEntry = null;
-			fetch(
-				`${restBase}/wp-json/prc-api/v3/user-accounts/listening-history`,
-				{
-					method: 'POST',
-					headers,
-					body: JSON.stringify(payload),
-				}
-			).catch(() => {});
-		},
-
 		fetchListeningHistory() {
 			const headers = getUserHeaders();
 			if (!headers) {
 				return;
 			}
 
-			fetch(
-				`${restBase}/wp-json/prc-api/v3/user-accounts/listening-history`,
-				{
-					method: 'GET',
-					headers,
-				}
-			)
-				.then((r) => r.json())
+			fetch(historyUrl, {
+				method: 'GET',
+				headers,
+			})
+				.then((r) => (r.ok ? r.json() : null))
 				.then((data) => {
+					const history = historyFromBody(data);
+					if (!history) {
+						return;
+					}
 					state.userLibrary = {
 						...state.userLibrary,
-						history: data || {},
+						history,
 					};
 				})
 				.catch(() => {});
@@ -605,13 +599,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 				history: {},
 			};
 
-			fetch(
-				`${restBase}/wp-json/prc-api/v3/user-accounts/listening-history`,
-				{
-					method: 'DELETE',
-					headers,
-				}
-			).catch(() => {});
+			listeningHistory.clear(headers);
 		},
 	},
 	callbacks: {
@@ -625,6 +613,14 @@ const { state, actions } = store('prc-spoken-article/player', {
 			setBlockRoot(ref);
 
 			registerMediaSessionHandlers(ref);
+
+			getAudio()?.addEventListener('pause', flushHistory);
+			window.addEventListener('pagehide', flushHistory);
+			document.addEventListener('visibilitychange', () => {
+				if ('hidden' === document.visibilityState) {
+					flushHistory();
+				}
+			});
 
 			if (isQueueEnabled()) {
 				state.queue = loadQueue();
@@ -683,9 +679,6 @@ const { state, actions } = store('prc-spoken-article/player', {
 			}
 			libraryFetched = true;
 			actions.fetchListeningHistory();
-			if (pendingHistoryEntry) {
-				actions._postHistory(pendingHistoryEntry, headers);
-			}
 		},
 
 		/**
