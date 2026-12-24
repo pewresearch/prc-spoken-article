@@ -1,5 +1,6 @@
 import { saveState, clearState } from './session-storage';
 import { updateMediaSessionMetadata } from './media-session';
+import { resumableTime } from './resume-position';
 
 let blockRoot = null;
 let playRequestId = 0;
@@ -26,6 +27,34 @@ export function getDialog() {
 }
 
 /**
+ * Seek to a resume position once the audio's length is known. A position
+ * near the start or the end starts over. Never starts playback.
+ *
+ * @param {Object} ctx      Player context.
+ * @param {number} position Seconds into the audio.
+ */
+export function seekToResume(ctx, position) {
+	const audio = getAudio();
+	if (!audio) {
+		return;
+	}
+	const sourceUrl = audio.querySelector('source')?.getAttribute('src');
+	const seek = () => {
+		// The reader may have loaded another article before metadata arrived.
+		if (audio.querySelector('source')?.getAttribute('src') !== sourceUrl) {
+			return;
+		}
+		audio.currentTime = resumableTime(position, audio.duration);
+		ctx.currentTime = audio.currentTime;
+	};
+	if (audio.readyState >= 1) {
+		seek();
+	} else {
+		audio.addEventListener('loadedmetadata', seek, { once: true });
+	}
+}
+
+/**
  * Loads audio into the player and starts playback.
  * Shared by both onPendingAudio (trigger click) and onInit (session restore).
  *
@@ -37,23 +66,26 @@ export function getDialog() {
  * play() but still applies duration, resume position, and playback rate. A
  * newer loadAndPlay() call drops the older load completely.
  *
- * @param {Object}   ctx                 Player block context.
- * @param {string}   audioUrl            Audio file URL.
- * @param {number}   savedTime           Position to resume from, in seconds.
- * @param {boolean}  shouldPlay          Whether to call play() once the audio is ready.
- * @param {Object}   callbacks           Optional callbacks.
- * @param {Function} callbacks.onPlay    Runs after play() resolves.
- * @param {Function} callbacks.onBlocked Runs after play() is rejected.
+ * With `resume`, a `savedTime` near the start or the end of the audio starts
+ * over. The seek waits for loadedmetadata, so iOS takes it.
+ *
+ * @param {Object}   ctx               Player block context.
+ * @param {string}   audioUrl          Audio file URL.
+ * @param {number}   savedTime         Position to resume from, in seconds.
+ * @param {boolean}  shouldPlay        Whether to call play() once the audio is ready.
+ * @param {Object}   options           Optional callbacks and flags.
+ * @param {Function} options.onPlay    Runs after play() resolves.
+ * @param {Function} options.onBlocked Runs after play() is rejected.
+ * @param {boolean}  options.resume    Apply the resume rules to `savedTime`.
  */
 export function loadAndPlay(
 	ctx,
 	audioUrl,
 	savedTime = 0,
 	shouldPlay = true,
-	{ onPlay, onBlocked } = {}
+	{ onPlay, onBlocked, resume = false } = {}
 ) {
 	const audio = getAudio();
-
 	if (!audio) {
 		return;
 	}
@@ -76,8 +108,11 @@ export function loadAndPlay(
 			ctx.totalDuration = audio.duration;
 		}
 
-		if (savedTime > 0) {
-			audio.currentTime = Math.min(savedTime, audio.duration || 0);
+		const startTime = resume
+			? resumableTime(savedTime, audio.duration)
+			: savedTime;
+		if (startTime > 0) {
+			audio.currentTime = Math.min(startTime, audio.duration || 0);
 			ctx.currentTime = audio.currentTime;
 		}
 

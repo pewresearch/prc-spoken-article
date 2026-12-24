@@ -9,6 +9,9 @@ namespace PRC\Platform\Spoken_Article;
 
 use WP_Block;
 
+use function PRC\Primitives\Feature_Flags\get_feature_flags_context;
+use function PRC\Primitives\Feature_Flags\register_feature_flag;
+
 /**
  * Player Block class — renders the persistent dialog/audio player.
  * Intended for placement in the site footer template so it's always available.
@@ -24,6 +27,13 @@ class Player_Block {
 	public static $block_name = 'prc-spoken-article/player';
 
 	/**
+	 * Resume playback from the signed-in reader's listening history.
+	 *
+	 * @var string
+	 */
+	public const RESUME_FLAG = 'user-accounts/spoken-article-resume';
+
+	/**
 	 * Loader instance
 	 *
 	 * @var \PRC\Platform\Spoken_Article\Loader
@@ -37,7 +47,40 @@ class Player_Block {
 	 */
 	public function __construct( $loader ) {
 		$this->loader = $loader;
+		$this->loader->add_action( 'init', $this, 'register_flag', 5 );
 		$this->loader->add_action( 'init', $this, 'register_block' );
+	}
+
+	/**
+	 * Register the resume flag.
+	 *
+	 * @hook init 5
+	 */
+	public function register_flag() {
+		if ( ! function_exists( '\PRC\Primitives\Feature_Flags\register_feature_flag' ) ) {
+			return;
+		}
+
+		register_feature_flag(
+			self::RESUME_FLAG,
+			array(
+				'label'       => __( 'Spoken article cross-device resume', 'prc-spoken-article' ),
+				'description' => __( 'The spoken article player saves a signed-in reader\'s position to their listening history on pause and page hide, and starts an article from the newer of that position and the tab\'s own. Off: the player resumes only within one browser session. Signed-in readers are the prc_user_accounts cache group, so target that group or everyone.', 'prc-spoken-article' ),
+				'default'     => false,
+			)
+		);
+	}
+
+	/**
+	 * The flags the player's view script reads.
+	 *
+	 * @return array{ featureFlags?: array<string, bool> }
+	 */
+	private static function feature_flags_context(): array {
+		if ( ! function_exists( '\PRC\Primitives\Feature_Flags\get_feature_flags_context' ) ) {
+			return array();
+		}
+		return get_feature_flags_context( array( self::RESUME_FLAG ) );
 	}
 
 	/**
@@ -84,25 +127,28 @@ class Player_Block {
 			array(
 				'data-wp-interactive'           => wp_json_encode( array( 'namespace' => 'prc-spoken-article/player' ) ),
 				'data-wp-context'               => wp_json_encode(
-					array(
-						'audioUrl'              => '',
-						'duration'              => '',
-						'postTitle'             => '',
-						'postUrl'               => '',
-						'postId'                => 0,
-						'playCountEndpoint'     => '',
-						'hasAudio'              => false,
-						'isPlaying'             => false,
-						'isPlayerOpen'          => false,
-						'isExpanded'            => false,
-						'isReadyToPlay'         => false,
-						'currentTime'           => 0,
-						'totalDuration'         => 0,
-						'playbackRate'          => 1,
-						'hasTrackedPlay'        => false,
-						'tabName'               => '',
-						'isPlayingInterstitial' => false,
-						'interstitialLabel'     => Interstitial_Ads::get_label(),
+					array_merge(
+						array(
+							'audioUrl'              => '',
+							'duration'              => '',
+							'postTitle'             => '',
+							'postUrl'               => '',
+							'postId'                => 0,
+							'playCountEndpoint'     => '',
+							'hasAudio'              => false,
+							'isPlaying'             => false,
+							'isPlayerOpen'          => false,
+							'isExpanded'            => false,
+							'isReadyToPlay'         => false,
+							'currentTime'           => 0,
+							'totalDuration'         => 0,
+							'playbackRate'          => 1,
+							'hasTrackedPlay'        => false,
+							'tabName'               => '',
+							'isPlayingInterstitial' => false,
+							'interstitialLabel'     => Interstitial_Ads::get_label(),
+						),
+						self::feature_flags_context()
 					)
 				),
 				'data-wp-watch---pending-audio' => 'callbacks.onPendingAudio',

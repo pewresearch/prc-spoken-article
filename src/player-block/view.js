@@ -29,16 +29,32 @@ import {
 	getDialog,
 	loadAndPlay,
 	cancelPendingPlay,
+	seekToResume,
 } from './audio-engine';
 import { createHistorySync, historyFromBody } from './history-queue';
+import {
+	RESUME_FLAG,
+	cloudPosition,
+	createThrottle,
+	localPosition,
+	mergeHistory,
+	pickResume,
+} from './resume-position';
 
 const restBase = window.prcPlatform.siteUrl;
 const historyUrl = `${restBase}/wp-json/prc-api/v3/user-accounts/listening-history`;
+const PROGRESS_FLUSH_MS = 10000;
+const HISTORY_REFRESH_MS = 30000;
 let restored = false;
 let libraryFetched = false;
 let lastSaveTime = 0;
 let savedArticleTitle = '';
 let pendingInterstitialAudioUrl = '';
+let playerCtx = null;
+let historyFetchedAt = 0;
+// A load that started before the reader's history arrived. Cleared when the
+// reader plays, pauses, or seeks, so a late history never moves them.
+let lateResume = null;
 
 // queueEnabled comes from server state; a page without it keeps the queue on.
 function isQueueEnabled() {
@@ -130,6 +146,168 @@ function logPlayToHistory(ctx) {
 		playProgress: ctx.currentTime || 0,
 		playedAt: now,
 	});
+}
+
+const progressFlush = createThrottle(flushHistory, PROGRESS_FLUSH_MS);
+
+function isResumeFlagOn() {
+	return !!playerCtx?.featureFlags?.[RESUME_FLAG];
+}
+
+function isResumeEnabled() {
+	return isResumeFlagOn() && isUserLoggedIn();
+}
+
+function historyEntry(postId) {
+	return state.userLibrary?.history?.[String(postId)];
+}
+
+/**
+ * Load an article and play it from the newer of this tab's position and the
+ * reader's listening history.
+ *
+ * @param {Object} ctx       Player context, with the article's postId.
+ * @param {string} audioUrl  Article audio.
+ * @param {Object} callbacks `onPlay` / `onBlocked`, passed to loadAndPlay().
+ */
+function playArticle(ctx, audioUrl, callbacks = {}) {
+	if (!isResumeFlagOn()) {
+		loadAndPlay(ctx, audioUrl, 0, true, callbacks);
+		return;
+	}
+	const local = localPosition(getSavedState(), ctx.postId);
+	lateResume = 0 === historyFetchedAt ? { postId: ctx.postId, local } : null;
+	const { time } = isUserLoggedIn()
+		? pickResume(local, cloudPosition(historyEntry(ctx.postId)))
+		: pickResume(local, null);
+	loadAndPlay(ctx, audioUrl, time, true, { ...callbacks, resume: true });
+}
+
+/**
+ * Seek to the reader's history position when it arrived after the load and
+ * is newer than this tab's position.
+ */
+function applyLateResume() {
+	const pending = lateResume;
+	lateResume = null;
+	const ctx = playerCtx;
+	if (
+		!pending ||
+		!ctx ||
+		ctx.isPlayingInterstitial ||
+		String(ctx.postId) !== String(pending.postId)
+	) {
+		return;
+	}
+	const { time, source } = pickResume(
+		pending.local,
+		cloudPosition(historyEntry(ctx.postId))
+	);
+	if ('cloud' === source) {
+		seekToResume(ctx, time);
+	}
+}
+
+/**
+ * Put the current position in the history queue and in the page's history.
+ *
+ * @return {boolean} True when a position was queued.
+ */
+function recordProgress() {
+	const ctx = playerCtx;
+	const audio = getAudio();
+	// A source change pauses the old audio after the context names the new post.
+	const loadedUrl = audio?.querySelector('source')?.getAttribute('src');
+	if (
+		!ctx?.postId ||
+		ctx.isPlayingInterstitial ||
+		!ctx.audioUrl ||
+		loadedUrl !== ctx.audioUrl
+	) {
+		return false;
+	}
+	const position =
+		audio && isFinite(audio.currentTime)
+			? audio.currentTime
+			: ctx.currentTime;
+	if (!(position > 0)) {
+		return false;
+	}
+	const playedAt = Math.floor(Date.now() / 1000);
+	const entry = {
+		postTitle: ctx.postTitle,
+		audioUrl: ctx.audioUrl,
+		postUrl: ctx.postUrl,
+		duration: ctx.duration,
+		lastPlayedAt: playedAt,
+		playProgress: position,
+	};
+	state.userLibrary = {
+		...state.userLibrary,
+		history: {
+			...state.userLibrary.history,
+			[String(ctx.postId)]: entry,
+		},
+	};
+	listeningHistory.add({
+		postId: ctx.postId,
+		postTitle: ctx.postTitle,
+		audioUrl: ctx.audioUrl,
+		postUrl: ctx.postUrl,
+		duration: ctx.duration,
+		playProgress: position,
+		playedAt,
+	});
+	return true;
+}
+
+function onAudioPause() {
+	if (!isResumeEnabled()) {
+		flushHistory();
+		return;
+	}
+	recordProgress();
+	progressFlush.request();
+}
+
+// A paused tab records nothing on hide: its position is already queued, and a
+// new timestamp would beat a newer position from another device.
+function onPageHide() {
+	const audio = getAudio();
+	if (isResumeEnabled() && audio && !audio.paused) {
+		recordProgress();
+	}
+	progressFlush.now();
+}
+
+function onVisibilityChange() {
+	if ('hidden' === document.visibilityState) {
+		onPageHide();
+		return;
+	}
+	refreshHistoryOnReturn();
+}
+
+/**
+ * Back on a tab that holds a paused article: read the history again, so a
+ * position from another device can move the player.
+ */
+function refreshHistoryOnReturn() {
+	const ctx = playerCtx;
+	const audio = getAudio();
+	if (
+		!isResumeEnabled() ||
+		!ctx?.postId ||
+		!audio?.paused ||
+		Date.now() - historyFetchedAt < HISTORY_REFRESH_MS
+	) {
+		return;
+	}
+	lateResume = {
+		postId: ctx.postId,
+		local: localPosition(getSavedState(), ctx.postId),
+	};
+	actions.fetchListeningHistory();
 }
 
 const { state, actions } = store('prc-spoken-article/player', {
@@ -281,6 +459,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 			cancelPendingPlay();
 			const context = getContext();
 			const dialog = getDialog();
+			lateResume = null;
 
 			if (!dialog?.open) {
 				dialog?.show();
@@ -352,7 +531,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 					pendingInterstitialAudioUrl =
 						next.interstitialAudioUrl || '';
 
-					loadAndPlay(context, next.audioUrl);
+					playArticle(context, next.audioUrl);
 					return;
 				}
 
@@ -392,7 +571,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 
 				pendingInterstitialAudioUrl = next.interstitialAudioUrl || '';
 
-				loadAndPlay(context, next.audioUrl);
+				playArticle(context, next.audioUrl);
 				return;
 			}
 
@@ -407,6 +586,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 			if (!audio || !context.totalDuration) {
 				return;
 			}
+			lateResume = null;
 			const { ref } = getElement();
 			const percent = parseFloat(ref.value);
 			audio.currentTime = (percent / 100) * context.totalDuration;
@@ -422,6 +602,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 			if (!audio) {
 				return;
 			}
+			lateResume = null;
 			audio.currentTime = Math.max(0, audio.currentTime - 15);
 			context.currentTime = audio.currentTime;
 		},
@@ -435,6 +616,7 @@ const { state, actions } = store('prc-spoken-article/player', {
 			if (!audio) {
 				return;
 			}
+			lateResume = null;
 			audio.currentTime = Math.min(
 				audio.duration || 0,
 				audio.currentTime + 15
@@ -565,10 +747,14 @@ const { state, actions } = store('prc-spoken-article/player', {
 					if (!history) {
 						return;
 					}
+					historyFetchedAt = Date.now();
 					state.userLibrary = {
 						...state.userLibrary,
-						history,
+						history: isResumeFlagOn()
+							? mergeHistory(state.userLibrary.history, history)
+							: history,
 					};
+					applyLateResume();
 				})
 				.catch(() => {});
 		},
@@ -611,16 +797,13 @@ const { state, actions } = store('prc-spoken-article/player', {
 
 			const { ref } = getElement();
 			setBlockRoot(ref);
+			playerCtx = getContext();
 
 			registerMediaSessionHandlers(ref);
 
-			getAudio()?.addEventListener('pause', flushHistory);
-			window.addEventListener('pagehide', flushHistory);
-			document.addEventListener('visibilitychange', () => {
-				if ('hidden' === document.visibilityState) {
-					flushHistory();
-				}
-			});
+			getAudio()?.addEventListener('pause', onAudioPause);
+			window.addEventListener('pagehide', onPageHide);
+			document.addEventListener('visibilitychange', onVisibilityChange);
 
 			if (isQueueEnabled()) {
 				state.queue = loadQueue();
@@ -654,6 +837,13 @@ const { state, actions } = store('prc-spoken-article/player', {
 
 			const wasExpanded = saved.isExpanded || false;
 			ctx.isExpanded = wasExpanded;
+
+			if (isResumeFlagOn()) {
+				lateResume = {
+					postId: ctx.postId,
+					local: localPosition(saved, ctx.postId),
+				};
+			}
 
 			loadAndPlay(
 				ctx,
@@ -691,6 +881,10 @@ const { state, actions } = store('prc-spoken-article/player', {
 				return;
 			}
 
+			if (isResumeEnabled() && getAudio()?.paused === false) {
+				recordProgress();
+			}
+
 			const ctx = getContext();
 			ctx.audioUrl = pending.audioUrl;
 			ctx.postTitle = pending.postTitle;
@@ -701,12 +895,14 @@ const { state, actions } = store('prc-spoken-article/player', {
 			ctx.hasTrackedPlay = false;
 			ctx.hasAudio = true;
 			ctx.isReadyToPlay = false;
+			ctx.isPlayingInterstitial = false;
+			savedArticleTitle = '';
 
 			pendingInterstitialAudioUrl = pending.interstitialAudioUrl || '';
 
 			state.pendingAudio = null;
 
-			loadAndPlay(ctx, pending.audioUrl, 0, true, {
+			playArticle(ctx, pending.audioUrl, {
 				onPlay: () => trackPlay(ctx),
 				onBlocked: () => {
 					ctx.isReadyToPlay = true;
